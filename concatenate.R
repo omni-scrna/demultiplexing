@@ -3,8 +3,10 @@
 #
 # Reads every pool's cleaned h5ad (filtered_h5ad) + demultiplexing TSV
 # (demultiplexed_tsv) for one dataset and combines them into a single h5ad:
-# rewrites each pool's barcodes to "{pool_id}_{barcode}", cbinds the pools together and joins whichever
-# demultiplexing label columns exist 
+# cbinds the pools together and joins whichever demultiplexing label columns
+# exist. cell_id is already globally unique ("{pool_id}:{barcode}", set by
+# ambient-data-download at download time), so there's nothing to rewrite and
+# no cell_key to build before joining -- cell_id itself is the join key.
 
 suppressPackageStartupMessages({
   library(anndataR)
@@ -52,29 +54,24 @@ main <- function() {
     stop("per-pool h5ads have different gene sets -- cannot cbind (expected identical features across pools of one dataset)")
   }
 
-  # 10x barcodes aren't globally unique across pools, so rewrite colnames to
-  # "{pool_id}_{barcode}" up front
-  sces <- lapply(sces, function(sce) {
-    if (!"pool_id" %in% colnames(colData(sce))) stop("an input h5ad is missing colData 'pool_id'")
-    colnames(sce) <- paste0(colData(sce)$pool_id, "_", colnames(sce))
-    sce
-  })
+  if (!all(sapply(sces, function(sce) "pool_id" %in% colnames(colData(sce))))) {
+    stop("an input h5ad is missing colData 'pool_id'")
+  }
   combined <- do.call(cbind, sces)
   cat(sprintf("  combined: %d cells x %d genes, %d pools\n",
               ncol(combined), nrow(combined), length(unique(colData(combined)$pool_id))))
 
   cat("  reading + concatenating per-pool demultiplexing assignments ..\n")
   labels <- rbindlist(lapply(demultiplexed_tsv, fread))
-  labels[, cell_key := paste0(pool_id, "_", cell_id)]
 
-  missing <- setdiff(colnames(combined), labels$cell_key)
+  missing <- setdiff(colnames(combined), labels$cell_id)
   if (length(missing) > 0) {
     stop(sprintf("%d cell(s) in the combined matrix have no demultiplexing assignment", length(missing)))
   }
 
   # reorder labels to match combined's column order before attaching
-  labels <- labels[match(colnames(combined), labels$cell_key)]
-  label_cols <- setdiff(colnames(labels), c("pool_id", "cell_id", "cell_key"))
+  labels <- labels[match(colnames(combined), labels$cell_id)]
+  label_cols <- setdiff(colnames(labels), c("pool_id", "cell_id"))
   for (col in label_cols) {
     colData(combined)[[col]] <- labels[[col]]
   }
