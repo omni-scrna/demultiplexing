@@ -21,10 +21,13 @@ Assignment follows vireo's own donor_ids.tsv rules: singlet probability < 0.9
 -> unassigned, doublet probability >= 0.9 -> doublet, fewer than 10 covered
 SNPs -> unassigned.
 
-Output (same shape as the other demux modules, plus vireo details):
-  pool_id, cell_id, strain, class, sample_id, multiplet,
-  prob_max, prob_doublet, n_vars, strain_published
-sample_id is "{pool_id}_{strain}", NA for doublets and unassigned cells.
+Output: the same columns, order and formatting as the R demux modules
+(pool_id, cell_id, <label>, sample_id, multiplet; TRUE/FALSE; empty for NA),
+followed by vireo details:
+  pool_id, cell_id, strain, sample_id, multiplet,
+  class, prob_max, prob_doublet, n_vars, strain_published
+sample_id is "{pool_id}_{strain}", empty for doublets and unassigned cells
+(like the HTO module's negatives).
 strain_published is the authors' vireo label (from DATA_RAW), for comparison.
 """
 
@@ -160,9 +163,9 @@ def demultiplex(adata, mode="known", min_snp_depth=1, n_init=50, seed=0):
         "pool_id": pool_id,
         "cell_id": adata.obs_names.to_numpy(),
         "strain": strain,
-        "class": cls,
         "sample_id": [f"{p}_{s}" if s is not None else None for p, s in zip(pool_id, strain)],
         "multiplet": cls == "doublet",
+        "class": cls,
         "prob_max": prob_max,
         "prob_doublet": prob_doublet,
         "n_vars": n_vars,
@@ -170,6 +173,15 @@ def demultiplex(adata, mode="known", min_snp_depth=1, n_init=50, seed=0):
     if "strain_published" in adata.obs:
         out["strain_published"] = adata.obs["strain_published"].astype("string").to_numpy()
     return out
+
+
+def write_tsv(df, path):
+    """Write like data.table::fwrite in the R modules: TRUE/FALSE, empty for NA."""
+    out = df.copy()
+    for col in out.columns:
+        if out[col].dtype == bool:
+            out[col] = np.where(out[col], "TRUE", "FALSE")
+    out.to_csv(path, sep="\t", index=False, na_rep="")
 
 
 def main():
@@ -198,7 +210,7 @@ def main():
 
     path = output_path(args)
     path.parent.mkdir(parents=True, exist_ok=True)
-    result.to_csv(path, sep="\t", index=False, na_rep="NA")
+    write_tsv(result, path)
     print(f"  wrote: {path}")
 
 
