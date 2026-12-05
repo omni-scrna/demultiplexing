@@ -6,7 +6,8 @@ mixed-genotype dataset (e.g. janssen_kidney_2023) and assigns each called
 cell to a strain, or flags it as a doublet / unassigned, with vireo
 (vireoSNP) run on the cellsnp-lite allele counts stored by DATA_RAW:
 
-  obsm['AD'], obsm['DP']   cells x SNPs (ALT reads, total reads)
+  uns['genotype']          {AD, DP, barcodes}: genotyped barcodes x SNPs
+                           (ALT reads, total reads); row i = barcodes[i]
   uns['snp_info']          one row per SNP column; gt_<strain> = "0/0" | "0/1" | "1/1"
   uns['pool_lookup']       pool_id, sample_id, strain
 
@@ -102,6 +103,28 @@ def strain_genotypes(snp_info):
     return strains, prior
 
 
+def allele_counts(adata, cells=None):
+    """AD, DP (cells x SNPs, csr) for `cells` (default: adata.obs_names).
+
+    Read from uns['genotype'] = {AD, DP, barcodes}: genotyped barcodes x SNPs,
+    row i = barcodes[i]. Cells that were not genotyped get zero rows. Returns
+    None when the dataset has no allele counts."""
+    g = adata.uns.get("genotype") if hasattr(adata.uns, "get") else None
+    if g is None or "AD" not in g or "DP" not in g:
+        return None
+    cells = adata.obs_names if cells is None else cells
+    bcs = pd.Index(np.asarray(g["barcodes"]).astype(str))
+    idx = bcs.get_indexer(pd.Index(cells).astype(str))
+    present = idx >= 0
+    keep = sp.diags(present.astype(np.float64))
+
+    def rows(M):
+        M = sp.csr_matrix(M)
+        return sp.csr_matrix(keep @ M[np.where(present, idx, 0)])
+
+    return rows(g["AD"]), rows(g["DP"])
+
+
 def assign(ID_prob, doublet_prob, n_vars, donor_names):
     """vireo's write_donor_id() rules."""
     prob_max = ID_prob.max(axis=1)
@@ -136,16 +159,16 @@ def run_vireo(AD, DP, GT_prior, mode, n_init=50, seed=0):
 
 
 def demultiplex(adata, mode="known", min_snp_depth=1, n_init=50, seed=0):
-    for key in ("AD", "DP"):
-        if key not in adata.obsm:
-            raise ValueError(f"obsm['{key}'] missing -- is this a mixed_genotype dataset?")
+    counts = allele_counts(adata)
+    if counts is None:
+        raise ValueError("uns['genotype'] AD/DP missing -- is this a mixed_genotype dataset?")
     if "snp_info" not in adata.uns:
         raise ValueError("uns['snp_info'] missing")
     strains, GT_prior = strain_genotypes(pd.DataFrame(adata.uns["snp_info"]))
 
     # vireo wants SNPs x cells
-    AD = sp.csr_matrix(adata.obsm["AD"]).T.tocsr().astype(np.float64)
-    DP = sp.csr_matrix(adata.obsm["DP"]).T.tocsr().astype(np.float64)
+    AD = counts[0].T.tocsr().astype(np.float64)
+    DP = counts[1].T.tocsr().astype(np.float64)
     keep = np.asarray(DP.sum(axis=1)).ravel() >= max(min_snp_depth, 1)
     AD, DP, GT_prior = AD[keep], DP[keep], GT_prior[keep]
     print(f"  vireo ({mode}): {adata.n_obs} cells, {keep.sum()} SNPs with reads, strains {strains}")

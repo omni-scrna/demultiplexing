@@ -38,7 +38,8 @@ def _pool(rng, n_per=40, n_snp=600):
     info = pd.DataFrame({f"gt_{s}": code[G[:, j]] for j, s in enumerate(["BL6", "SvImJ", "CAST"])})
     a = ad.AnnData(X=sp.csr_matrix((len(strain_of), 4)),
                    obs=pd.DataFrame({"pool_id": "p"}, index=[f"p:c{i}" for i in range(len(strain_of))]))
-    a.obsm["AD"], a.obsm["DP"] = sp.csr_matrix(AD), sp.csr_matrix(DP)
+    a.uns["genotype"] = {"AD": sp.csr_matrix(AD), "DP": sp.csr_matrix(DP),
+                         "barcodes": np.array(a.obs_names)}
     a.uns["snp_info"] = info
     return a, np.array(["BL6", "SvImJ", "CAST"])[strain_of]
 
@@ -50,3 +51,13 @@ def test_demultiplex_known_and_blind_recover_strains():
         assert (res["strain"].to_numpy() == truth).mean() > 0.95, mode
         assert set(res.columns) >= {"pool_id", "cell_id", "strain", "sample_id", "multiplet"}
         assert res.loc[res["strain"].notna(), "sample_id"].str.startswith("p_").all()
+
+
+def test_allele_counts_aligns_rows_and_zero_fills():
+    from demultiplex_mixed_genotype import allele_counts
+    a = ad.AnnData(X=sp.csr_matrix((3, 2)), obs=pd.DataFrame(index=["p:a", "p:b", "p:c"]))
+    a.uns["genotype"] = {"AD": sp.csr_matrix([[1, 0], [0, 2]]), "DP": sp.csr_matrix([[3, 0], [0, 4]]),
+                         "barcodes": np.array(["p:c", "p:a"])}
+    AD, DP = allele_counts(a)
+    assert AD.toarray().tolist() == [[0, 2], [0, 0], [1, 0]]
+    assert DP.toarray().tolist() == [[0, 4], [0, 0], [3, 0]]
