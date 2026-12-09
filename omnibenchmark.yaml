@@ -2,6 +2,7 @@ entrypoints:
   demultiplex_mixed_species: demultiplex_mixed_species.R
   demultiplex_hto: demultiplex_hto.R
   demultiplex_flex: demultiplex_flex.R
+  demultiplex_mixed_genotype: demultiplex_mixed_genotype.py
   passthrough: passthrough.R
   concatenate: concatenate.R
 
